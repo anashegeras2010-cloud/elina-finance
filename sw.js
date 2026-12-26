@@ -1,4 +1,4 @@
-const C='elina-v8';
+const C='elina-v9';
 const A=['./','index.html','manifest.webmanifest','icon.svg'];
 self.addEventListener('install',e=>{
   e.waitUntil(

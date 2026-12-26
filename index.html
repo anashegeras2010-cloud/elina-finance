@@ -464,8 +464,8 @@ function render(){
    <div class="flex justify-between items-center bg-slate-50 rounded-xl px-3 py-2"><span class="flex items-center gap-2">${p.photo?`<img src="${p.photo}" onclick="viewPayPhoto('${pid}')" class="w-10 h-10 rounded-lg object-cover border cursor-pointer" title="عرض الإيصال">`:''}<span>${p.date||''}${p.note?' — '+p.note:''}</span></span><span class="text-emerald-700 font-black">${fmt(p.amount)}</span></div>`).join('')
    :'<p class="text-slate-400">لا توجد دفعات مسجلة بعد.</p>';
   const myClaims=Object.entries((claims||{})['apt'+n]||{}).sort((a,b)=>(b[1].date||'').localeCompare(a[1].date||''));
-  const stTxt={pending:'⏳ قيد الاعتماد',approved:'✅ معتمدة',rejected:'❌ مرفوضة'};
-  const stCls={pending:'bg-amber-100 text-amber-800',approved:'bg-emerald-100 text-emerald-800',rejected:'bg-red-100 text-red-700'};
+  const stTxt={pending:'⏳ قيد الاعتماد',approved:'✅ معتمدة',rejected:'❌ مرفوضة',deleted:'🗑️ أُلغي اعتمادها'};
+  const stCls={pending:'bg-amber-100 text-amber-800',approved:'bg-emerald-100 text-emerald-800',rejected:'bg-red-100 text-red-700',deleted:'bg-slate-200 text-slate-600'};
   document.getElementById('ownerClaims').innerHTML=myClaims.length?myClaims.map(([cid,c])=>`
    <div class="flex justify-between items-center bg-slate-50 rounded-xl px-3 py-2"><span class="flex items-center gap-2">${c.photo?`<img src="${c.photo}" onclick="viewClaimPhoto(${n},'${cid}')" class="w-10 h-10 rounded-lg object-cover border cursor-pointer" title="عرض الإيصال">`:''}<span>${c.date||''}${c.note?' — '+c.note:''}</span></span><span class="flex items-center gap-2"><span class="px-2 py-0.5 rounded-full text-[11px] font-black ${stCls[c.status]||stCls.pending}">${stTxt[c.status]||stTxt.pending}</span><span class="text-emerald-700 font-black">${fmt(c.amount)}</span></span></div>`).join('')
    :'<p class="text-slate-400">لم ترسل أي إيصال بعد.</p>';
@@ -536,6 +536,22 @@ async function approveClaim(apt,id){if(!requireAdmin())return;
   await firebase.database().ref('elina/claims/apt'+apt+'/'+id+'/status').set('approved');
   toast('تم اعتماد الإيصال واحتسابه دفعة ✓');
  }catch(err){toast('تعذر الاعتماد، تحقق من الاتصال وحاول مرة أخرى');}}
+const __reconciledClaims=new Set();
+function reconcileClaims(){
+ // Approved claim whose payment was deleted (incl. before this fix) -> deleted,
+ // so the owner's list matches reality. Payment is created before approval, so
+ // an approved claim with no matching payment is genuinely orphaned.
+ if(!data||!data.payments)return;
+ const paidClaimIds=new Set(Object.values(data.payments).map(p=>p&&p.claimId).filter(Boolean));
+ Object.entries(claims||{}).forEach(([aptKey,byId])=>{
+  Object.entries(byId||{}).forEach(([cid,c])=>{
+   if(c&&c.status==='approved'&&!paidClaimIds.has(cid)&&!__reconciledClaims.has(cid)){
+    __reconciledClaims.add(cid);
+    firebase.database().ref('elina/claims/'+aptKey+'/'+cid+'/status').set('deleted').catch(()=>{});
+   }
+  });
+ });
+}
 async function rejectClaim(apt,id){if(!requireAdmin())return;
  if(!confirm('رفض هذا الإيصال؟ لن يُحتسب في الدفعات.'))return;
  try{await firebase.database().ref('elina/claims/apt'+apt+'/'+id+'/status').set('rejected');toast('تم رفض الإيصال');}
@@ -556,7 +572,18 @@ async function addExpense(e){e.preventDefault(); if(!requireAdmin())return;
  const id='e'+Date.now();
  try{ await push('expenses/'+id,{category:document.getElementById('expCategory').value,amount:money(document.getElementById('expAmount').value),date:document.getElementById('expDate').value,note:document.getElementById('expNote').value.trim(),photo}); }catch(err){toast('لم يُحفظ المصروف، تحقق من الاتصال وحاول مرة أخرى');return;}
  e.target.reset();document.getElementById('expPhotoName').textContent=''; initDates(); toast('تم تسجيل المصروف ✓');}
-function delEntry(kind,id){ if(!requireAdmin())return; if(confirm('حذف هذا السجل؟')&&dbRef&&firebase.auth().currentUser) dbRef.child(kind+'/'+id).remove(); }
+async function delEntry(kind,id){ if(!requireAdmin())return;
+ if(!confirm('حذف هذا السجل؟')||!dbRef||!firebase.auth().currentUser)return;
+ const entry=(data[kind]||{})[id];
+ try{
+  await dbRef.child(kind+'/'+id).remove();
+  // If this payment came from an owner receipt claim, sync the claim so the
+  // owner no longer sees it as approved.
+  if(kind==='payments'&&entry&&entry.claimId&&entry.apt){
+   await firebase.database().ref('elina/claims/apt'+entry.apt+'/'+entry.claimId+'/status').set('deleted');
+  }
+  toast('تم الحذف ✓');
+ }catch(err){toast('تعذر الحذف، تحقق من الاتصال وحاول مرة أخرى');} }
 function saveSettings(e){e.preventDefault(); if(!requireAdmin())return;
  if(!dbRef||!firebase.auth().currentUser){toast('غير متصل، سجّل الدخول وحاول مرة أخرى');return;}
  dbRef.child('settings').update({startMonth:document.getElementById('setStart').value,opening:money(document.getElementById('setOpening').value||0)});
@@ -630,7 +657,7 @@ function initDates(){const t=new Date().toISOString().slice(0,10);
      dbRef=firebase.database().ref('elina/finance');
      dbRef.on('value',snap=>{const v=snap.val(); if(v){data={settings:{fee:0,startMonth:'',opening:0},names:{},payments:{},expenses:{},...v};} render();},err=>console.warn(err));
      claimsRef=firebase.database().ref(session.role==='admin'?'elina/claims':'elina/claims/apt'+session.apt);
-     claimsRef.on('value',snap=>{const v=snap.val()||{};claims=session.role==='admin'?v:{['apt'+session.apt]:v};render();},err=>console.warn(err));
+     claimsRef.on('value',snap=>{const v=snap.val()||{};claims=session.role==='admin'?v:{['apt'+session.apt]:v};if(session.role==='admin')reconcileClaims();render();},err=>console.warn(err));
     }
    }else{
     if(dbRef) dbRef.off();
