@@ -642,7 +642,15 @@ function initDates(){const t=new Date().toISOString().slice(0,10);
   });
   });
  }catch(e){authChecked=true;render();console.warn(e);}
- if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+ if('serviceWorker' in navigator){
+   let __swReloaded=false;
+   navigator.serviceWorker.addEventListener('controllerchange',()=>{
+     if(__swReloaded)return; __swReloaded=true; location.reload();
+   });
+   navigator.serviceWorker.register('sw.js',{updateViaCache:'none'})
+     .then(reg=>{ try{reg.update();}catch(e){} })
+     .catch(()=>{});
+ }
  window.__isInstalledApp=()=>window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: minimal-ui)').matches||window.matchMedia('(display-mode: fullscreen)').matches||navigator.standalone===true||document.referrer.startsWith('android-app://')||!!localStorage.getItem('elina_installed');
  if(window.__isInstalledApp()) document.getElementById('installBtn').style.display='none';
  window.addEventListener('appinstalled',()=>{document.getElementById('installBtn').style.display='none';try{localStorage.setItem('elina_installed','1');}catch(e){}});
