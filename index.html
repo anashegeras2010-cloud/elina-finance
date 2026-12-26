@@ -205,11 +205,16 @@
 <div class="card p-4">
    <h3 class="font-black mb-3">⚙️ الإعدادات</h3>
    <form onsubmit="saveSettings(event)" class="grid grid-cols-2 gap-2">
-    <div><label class="text-xs font-extrabold">الرسوم الشهرية لكل شقة (موحدة للجميع)</label><input id="setFee" type="number" min="0" step="0.01" inputmode="decimal"></div>
     <div><label class="text-xs font-extrabold">شهر بدء الاحتساب</label><input id="setStart" type="month"></div>
     <div><label class="text-xs font-extrabold">رصيد افتتاحي للعمارة</label><input id="setOpening" type="number" step="0.01" inputmode="decimal"></div>
     <button class="btn bg-[#14532d] text-white self-end">حفظ الإعدادات</button>
    </form>
+   <div class="mt-4">
+    <label class="text-xs font-extrabold">رسوم كل شقة شهرياً (ر.س، تقبل الهلل مثل 250.33)</label>
+    <div id="feesList" class="grid grid-cols-2 gap-2 mt-2"></div>
+    <div class="flex justify-between bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 mt-2 text-sm font-black"><span>إجمالي الرسوم الشهرية</span><span id="feesTotalVal">—</span></div>
+    <button class="btn w-full bg-[#14532d] text-white mt-2" onclick="saveFees()">حفظ رسوم الشقق</button>
+   </div>
    <div class="mt-4">
     <label class="text-xs font-extrabold">الأرقام السرية للشقق (للمدير فقط)</label>
     <div id="pinsList" class="space-y-1 mt-2 text-sm font-bold"></div>
@@ -271,7 +276,7 @@ let dbRef=null;
 let claims={}; let claimsRef=null;
 
 function money(n){return Math.round((Number(n||0)+Number.EPSILON)*100)/100;}
-function fmt(n){const v=money(n);const d=Math.abs(v%1)>0.0001?2:0;return v.toLocaleString('ar-SA',{minimumFractionDigits:d,maximumFractionDigits:d})+' ر.س';}
+function fmt(n){const v=money(n);const d=Math.abs(v%1)>0.0001?2:0;return v.toLocaleString('ar-SA-u-nu-latn',{minimumFractionDigits:d,maximumFractionDigits:d})+' ر.س';}
 function toast(m){const t=document.getElementById('toast');document.getElementById('toastText').textContent=m;t.classList.remove('hidden');setTimeout(()=>t.classList.add('hidden'),2600);}
 function monthsDue(){
  const s=data.settings.startMonth; if(!s) return 0;
@@ -279,7 +284,9 @@ function monthsDue(){
  return Math.max(0,(now.getFullYear()-y)*12+(now.getMonth()+1-m)+1);
 }
 function aptPaid(n){return money(Object.values(data.payments||{}).filter(p=>Number(p.apt)===n).reduce((a,p)=>a+Number(p.amount||0),0));}
-function aptFee(n){return Number(data.settings.fee||0);}
+function aptFee(n){const f=(data.settings.fees||{})[n];return money(f!==undefined&&f!==null&&f!==''?f:(data.settings.fee||0));}
+function totalMonthlyFees(){let t=0;for(let i=1;i<=APT_COUNT;i++)t+=aptFee(i);return money(t);}
+function updateFeesTotal(){let t=0,any=false;document.querySelectorAll('[data-fee-apt]').forEach(inp=>{any=true;t+=money(inp.value||0);});const el=document.getElementById('feesTotalVal');if(el)el.textContent=fmt(any?t:totalMonthlyFees());}
 function aptCalc(n){
  const fee=aptFee(n), s=data.settings.startMonth;
  if(!s||!fee) return {remaining:0,surplus:aptPaid(n)};
@@ -420,7 +427,9 @@ function render(){
     <div class="text-[11px] text-slate-500 font-bold mt-0.5">دفع ${fmt(aptPaid(n))} من ${fmt(monthsDue()*aptFee(n))}</div>
     <div class="mt-1.5 flex flex-wrap gap-1 justify-center">${statusBadges(n)}</div>
    </div>`;}).join('');
-  document.getElementById('setFee').value=data.settings.fee||'';
+  document.getElementById('feesList').innerHTML=Array.from({length:APT_COUNT},(_,k)=>k+1).map(n=>
+    `<div><label class="text-[11px] font-extrabold text-slate-500">${aptLabel(n)}</label><input data-fee-apt="${n}" type="number" min="0" step="0.01" inputmode="decimal" placeholder="رسوم الشقة (يقبل الهلل)" value="${aptFee(n)||''}" oninput="updateFeesTotal()"></div>`).join('');
+  updateFeesTotal();
   document.getElementById('setStart').value=data.settings.startMonth||'';
   document.getElementById('setOpening').value=data.settings.opening||0;
   document.getElementById('namesList').innerHTML=Array.from({length:APT_COUNT},(_,k)=>k+1).map(n=>
@@ -439,7 +448,7 @@ function render(){
    </div>`).join(''):'<p class="text-slate-400">لا توجد إيصالات بانتظار الاعتماد.</p>';
   const bd=monthExpenseData(budgetMonth);
   document.getElementById('reportSummary').innerHTML=
-   [['رصيد المشروع الحالي',fmt(buildingBalance())],['إجمالي المحصّل',fmt(totalPayments())],['مديونيات الملاك',fmt(debts)],['إجمالي المصروفات',fmt(totalExpenses())],['مصروفات '+budgetMonth,fmt(bd.total)]]
+   [['رصيد المشروع الحالي',fmt(buildingBalance())],['إجمالي الرسوم الشهرية',fmt(totalMonthlyFees())],['إجمالي المحصّل',fmt(totalPayments())],['مديونيات الملاك',fmt(debts)],['إجمالي المصروفات',fmt(totalExpenses())],['مصروفات '+budgetMonth,fmt(bd.total)]]
    .map(([k,v])=>`<div class="flex justify-between bg-slate-50 rounded-xl px-3 py-2"><span>${k}</span><span class="font-black">${v}</span></div>`).join('');
  } else {
   const n=session.apt, bal=aptBalance(n);
@@ -550,8 +559,14 @@ async function addExpense(e){e.preventDefault(); if(!requireAdmin())return;
 function delEntry(kind,id){ if(!requireAdmin())return; if(confirm('حذف هذا السجل؟')&&dbRef&&firebase.auth().currentUser) dbRef.child(kind+'/'+id).remove(); }
 function saveSettings(e){e.preventDefault(); if(!requireAdmin())return;
  if(!dbRef||!firebase.auth().currentUser){toast('غير متصل، سجّل الدخول وحاول مرة أخرى');return;}
- dbRef.child('settings').update({fee:money(document.getElementById('setFee').value||0),startMonth:document.getElementById('setStart').value,opening:money(document.getElementById('setOpening').value||0)});
+ dbRef.child('settings').update({startMonth:document.getElementById('setStart').value,opening:money(document.getElementById('setOpening').value||0)});
  toast('تم حفظ الإعدادات ✓');}
+async function saveFees(){ if(!requireAdmin())return;
+ if(!dbRef||!firebase.auth().currentUser){toast('غير متصل، سجّل الدخول وحاول مرة أخرى');return;}
+ const fees={}; document.querySelectorAll('[data-fee-apt]').forEach(inp=>{fees[inp.dataset.feeApt]=money(inp.value||0);});
+ try{ await dbRef.child('settings/fees').set(fees); await dbRef.child('settings/fee').remove(); }
+ catch(err){toast('لم تُحفظ الرسوم، تحقق من الاتصال وحاول مرة أخرى');return;}
+ toast('تم حفظ رسوم الشقق ✓');}
 function saveNames(){ if(!requireAdmin())return;
  const names={}; document.querySelectorAll('[data-name-apt]').forEach(inp=>{if(inp.value.trim())names[inp.dataset.nameApt]=inp.value.trim();});
  push('names',names); toast('تم حفظ الأسماء ✓');}
